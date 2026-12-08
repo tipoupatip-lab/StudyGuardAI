@@ -1,4 +1,4 @@
-name: Build StudyGuard APK
+name: Build StudyGuard ChatVoice APK
 
 on:
   push:
@@ -9,15 +9,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Extract Project Zip
+      - name: Extract project zip if needed
         run: |
-          unzip -o StudyGuardAI.zip -d extracted
-          if [ -f "extracted/build.gradle.kts" ]; then
-            cp -rn extracted/* .
-          elif [ -d "extracted/StudyGuardAI" ]; then
-            cp -rn extracted/StudyGuardAI/* .
+          if [ -f "StudyGuardAI.zip" ]; then
+            unzip -q -o StudyGuardAI.zip
           fi
 
       - name: Set up JDK 17
@@ -26,16 +24,1094 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
+      - name: Apply Chat, Voice & Peaceful Mode Updates
+        run: |
+          python3 - << 'EOF'
+          import os
+
+          base = "app/src/main/java/com/studyguard/ai"
+          if not os.path.exists(base) and os.path.exists("StudyGuardAI/" + base):
+              base = "StudyGuardAI/" + base
+
+          def write_file(rel_path, content):
+              full_path = os.path.join(base, rel_path)
+              os.makedirs(os.path.dirname(full_path), exist_ok=True)
+              with open(full_path, "w", encoding="utf-8") as f:
+                  f.write(content.strip() + "\n")
+              print("Updated:", full_path)
+
+          # 1. LockPreferences.kt
+          write_file("data/local/LockPreferences.kt", '''
+          package com.studyguard.ai.data.local
+
+          import android.content.Context
+
+          class LockPreferences(context: Context) {
+              private val prefs = context.getSharedPreferences("studyguard_prefs", Context.MODE_PRIVATE)
+
+              companion object {
+                  private const val KEY_LOCK_END_TIME = "lock_end_time_ms"
+                  private const val KEY_LOCK_REASON = "lock_reason"
+                  private const val KEY_STUDY_MODE = "study_mode_active"
+                  private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+                  private const val KEY_HOMEWORK_PENDING = "homework_pending"
+                  private const val KEY_HOMEWORK_DEADLINE_MS = "homework_deadline_ms"
+                  private const val KEY_HOMEWORK_SUBJECT = "homework_subject"
+                  private const val KEY_PEACEFUL_MODE = "peaceful_mode"
+                  private const val KEY_PRAYER_MODE = "prayer_mode"
+                  private const val KEY_MODE_LABEL = "current_mode_label"
+              }
+
+              fun saveGeminiApiKey(apiKey: String) {
+                  prefs.edit().putString(KEY_GEMINI_API_KEY, apiKey.trim()).apply()
+              }
+
+              fun getGeminiApiKey(): String =
+                  prefs.getString(KEY_GEMINI_API_KEY, "")?.trim() ?: ""
+
+              fun hasGeminiApiKey(): Boolean = getGeminiApiKey().isNotEmpty()
+
+              fun setStudyModeActive(active: Boolean) {
+                  prefs.edit().putBoolean(KEY_STUDY_MODE, active).apply()
+              }
+
+              fun isStudyModeActive(): Boolean = prefs.getBoolean(KEY_STUDY_MODE, true)
+
+              fun setMemorizationMode() {
+                  prefs.edit()
+                      .putBoolean(KEY_PEACEFUL_MODE, true)
+                      .putBoolean(KEY_PRAYER_MODE, false)
+                      .putBoolean(KEY_HOMEWORK_PENDING, false)
+                      .remove(KEY_HOMEWORK_DEADLINE_MS)
+                      .putString(KEY_MODE_LABEL, "📖 وضع الحفظ الحر (بدون عقوبات واجبات)")
+                      .apply()
+              }
+
+              fun setPrayerMode() {
+                  prefs.edit()
+                      .putBoolean(KEY_PEACEFUL_MODE, true)
+                      .putBoolean(KEY_PRAYER_MODE, true)
+                      .putBoolean(KEY_HOMEWORK_PENDING, false)
+                      .remove(KEY_HOMEWORK_DEADLINE_MS)
+                      .putString(KEY_MODE_LABEL, "🕌 وضع الصلاة / صلاة الجمعة (هدوء تام)")
+                      .apply()
+              }
+
+              fun setExerciseMode() {
+                  prefs.edit()
+                      .putBoolean(KEY_PEACEFUL_MODE, false)
+                      .putBoolean(KEY_PRAYER_MODE, false)
+                      .putString(KEY_MODE_LABEL, "📝 وضع التمارين والانضباط الصارم")
+                      .apply()
+              }
+
+              fun isPeacefulMode(): Boolean = prefs.getBoolean(KEY_PEACEFUL_MODE, false)
+              fun isPrayerMode(): Boolean = prefs.getBoolean(KEY_PRAYER_MODE, false)
+
+              fun getCurrentModeLabel(): String =
+                  prefs.getString(KEY_MODE_LABEL, "📝 وضع التمارين والانضباط الصارم")
+                      ?: "📝 وضع التمارين والانضباط الصارم"
+
+              fun setLockState(reason: String, durationMillis: Long) {
+                  val endTime = System.currentTimeMillis() + durationMillis
+                  prefs.edit()
+                      .putLong(KEY_LOCK_END_TIME, endTime)
+                      .putString(KEY_LOCK_REASON, reason)
+                      .apply()
+              }
+
+              fun isCurrentlyLocked(): Boolean {
+                  val endTime = prefs.getLong(KEY_LOCK_END_TIME, 0L)
+                  if (endTime > System.currentTimeMillis()) return true
+                  if (endTime != 0L) clearLock()
+                  return false
+              }
+
+              fun getRemainingLockMillis(): Long {
+                  val endTime = prefs.getLong(KEY_LOCK_END_TIME, 0L)
+                  return (endTime - System.currentTimeMillis()).coerceAtLeast(0L)
+              }
+
+              fun getLockReason(): String =
+                  prefs.getString(KEY_LOCK_REASON, "تم قفل الهاتف وفق قواعد الانضباط الدراسي.")
+                      ?: "تم قفل الهاتف وفق قواعد الانضباط الدراسي."
+
+              fun clearLock() {
+                  prefs.edit()
+                      .remove(KEY_LOCK_END_TIME)
+                      .remove(KEY_LOCK_REASON)
+                      .apply()
+              }
+
+              fun startHomeworkPending(subject: String, deadlineMillis: Long) {
+                  if (isPeacefulMode()) return
+                  prefs.edit()
+                      .putBoolean(KEY_HOMEWORK_PENDING, true)
+                      .putString(KEY_HOMEWORK_SUBJECT, subject)
+                      .putLong(KEY_HOMEWORK_DEADLINE_MS, deadlineMillis)
+                      .apply()
+              }
+
+              fun isHomeworkPending(): Boolean =
+                  !isPeacefulMode() && prefs.getBoolean(KEY_HOMEWORK_PENDING, false)
+
+              fun getPendingHomeworkSubject(): String =
+                  prefs.getString(KEY_HOMEWORK_SUBJECT, "المادة الدراسية") ?: "المادة الدراسية"
+
+              fun getHomeworkDeadlineMillis(): Long = prefs.getLong(KEY_HOMEWORK_DEADLINE_MS, 0L)
+
+              fun completeHomeworkSession() {
+                  prefs.edit()
+                      .putBoolean(KEY_HOMEWORK_PENDING, false)
+                      .remove(KEY_HOMEWORK_DEADLINE_MS)
+                      .apply()
+              }
+          }
+          ''')
+
+          # 2. WhitelistManager.kt (includes دليل التسوية)
+          write_file("utils/WhitelistManager.kt", '''
+          package com.studyguard.ai.utils
+
+          object WhitelistManager {
+              const val YOUTUBE_PACKAGE = "com.google.android.youtube"
+
+              private val systemWhitelist = setOf(
+                  "com.studyguard.ai",
+                  "com.android.dialer",
+                  "com.google.android.dialer",
+                  "com.samsung.android.dialer",
+                  "com.android.phone",
+                  "com.android.server.telecom",
+                  "com.android.mms",
+                  "com.google.android.apps.messaging",
+                  "com.samsung.android.messaging",
+                  "com.android.settings",
+                  "com.android.systemui"
+              )
+
+              private val blockedApps = setOf(
+                  "com.instagram.android",
+                  "jp.konami.pesam",
+                  "com.zhiliaoapp.musically",
+                  "com.ss.android.ugc.trill",
+                  "com.facebook.katana",
+                  "com.snapchat.android",
+                  "com.tencent.ig",
+                  "com.dts.freefireth"
+              )
+
+              private val dynamicWhitelistedPackages = mutableSetOf<String>()
+
+              fun registerWhitelistedPackage(pkg: String) {
+                  if (pkg.isNotBlank()) dynamicWhitelistedPackages.add(pkg)
+              }
+
+              fun isSystemWhitelisted(pkg: String): Boolean {
+                  if (systemWhitelist.contains(pkg) || dynamicWhitelistedPackages.contains(pkg)) {
+                      return true
+                  }
+                  val lower = pkg.lowercase()
+                  return lower.contains("taswiya") || lower.contains("dalil")
+              }
+
+              fun isWhitelistedLabel(text: String?): Boolean {
+                  if (text.isNullOrBlank()) return false
+                  return text.contains("دليل التسوية") ||
+                      text.contains("taswiya", ignoreCase = true)
+              }
+
+              fun isBlockedApp(pkg: String): Boolean = blockedApps.contains(pkg)
+          }
+          ''')
+
+          # 3. HomeworkAlarmReceiver.kt (silent during memorization & prayer)
+          write_file("service/HomeworkAlarmReceiver.kt", '''
+          package com.studyguard.ai.service
+
+          import android.app.AlarmManager
+          import android.app.PendingIntent
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import com.studyguard.ai.data.local.LockPreferences
+          import com.studyguard.ai.ui.lock.LockOverlayActivity
+          import com.studyguard.ai.utils.NotificationHelper
+
+          class HomeworkAlarmReceiver : BroadcastReceiver() {
+
+              companion object {
+                  const val ACTION_HOMEWORK_START = "com.studyguard.ai.ACTION_HOMEWORK_START"
+                  const val ACTION_HOMEWORK_DEADLINE_EXPIRED = "com.studyguard.ai.ACTION_HOMEWORK_DEADLINE_EXPIRED"
+                  const val EXTRA_SUBJECT = "extra_subject"
+                  private const val DEADLINE_MINUTES = 30
+
+                  fun scheduleHomeworkCheck(context: Context, triggerAtMillis: Long, subject: String) {
+                      val lockPrefs = LockPreferences(context)
+                      if (lockPrefs.isPeacefulMode()) return
+
+                      val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                      val intent = Intent(context, HomeworkAlarmReceiver::class.java).apply {
+                          action = ACTION_HOMEWORK_START
+                          putExtra(EXTRA_SUBJECT, subject)
+                      }
+                      val pi = PendingIntent.getBroadcast(
+                          context,
+                          subject.hashCode(),
+                          intent,
+                          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                      )
+                      am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+                  }
+              }
+
+              override fun onReceive(context: Context, intent: Intent) {
+                  val lockPrefs = LockPreferences(context)
+                  when (intent.action) {
+                      ACTION_HOMEWORK_START -> {
+                          if (lockPrefs.isPeacefulMode()) return
+                          val subject = intent.getStringExtra(EXTRA_SUBJECT) ?: "المراجعة اليومية"
+                          val deadlineMs = System.currentTimeMillis() + DEADLINE_MINUTES * 60 * 1000L
+                          lockPrefs.startHomeworkPending(subject, deadlineMs)
+                          NotificationHelper.showMandatoryHomeworkNotification(context, subject, DEADLINE_MINUTES)
+
+                          val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                          val expireIntent = Intent(context, HomeworkAlarmReceiver::class.java).apply {
+                              action = ACTION_HOMEWORK_DEADLINE_EXPIRED
+                              putExtra(EXTRA_SUBJECT, subject)
+                          }
+                          val pi = PendingIntent.getBroadcast(
+                              context,
+                              9999,
+                              expireIntent,
+                              PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                          )
+                          am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, deadlineMs, pi)
+                      }
+
+                      ACTION_HOMEWORK_DEADLINE_EXPIRED -> {
+                          if (lockPrefs.isPeacefulMode()) return
+                          if (lockPrefs.isHomeworkPending()) {
+                              lockPrefs.completeHomeworkSession()
+                              val reason = "انتهت المهلة المحددة دون إتمام التمرين. قفل لمدة ساعة."
+                              val oneHourMs = 60 * 60 * 1000L
+                              lockPrefs.setLockState(reason, oneHourMs)
+                              val lockIntent = Intent(context, LockOverlayActivity::class.java).apply {
+                                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                  putExtra(LockOverlayActivity.EXTRA_LOCK_REASON, reason)
+                                  putExtra(LockOverlayActivity.EXTRA_LOCK_DURATION_MS, oneHourMs)
+                              }
+                              context.startActivity(lockIntent)
+                          }
+                      }
+
+                      Intent.ACTION_BOOT_COMPLETED -> {
+                          if (lockPrefs.isCurrentlyLocked()) {
+                              val lockIntent = Intent(context, LockOverlayActivity::class.java).apply {
+                                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                  putExtra(LockOverlayActivity.EXTRA_LOCK_REASON, lockPrefs.getLockReason())
+                                  putExtra(LockOverlayActivity.EXTRA_LOCK_DURATION_MS, lockPrefs.getRemainingLockMillis())
+                              }
+                              context.startActivity(lockIntent)
+                          }
+                      }
+                  }
+              }
+          }
+          ''')
+
+          # 4. HomeworkVerifier.kt (Text Chat Coach with Gemini)
+          write_file("data/ai/HomeworkVerifier.kt", '''
+          package com.studyguard.ai.data.ai
+
+          import android.content.Context
+          import android.graphics.Bitmap
+          import com.google.ai.client.generativeai.GenerativeModel
+          import com.google.ai.client.generativeai.type.generationConfig
+          import com.studyguard.ai.data.local.LockPreferences
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.withContext
+
+          sealed class VerificationResult {
+              data class Approved(val feedback: String) : VerificationResult()
+              data class Rejected(val reason: String, val isBypassAttempt: Boolean) : VerificationResult()
+              data class Error(val message: String) : VerificationResult()
+          }
+
+          class HomeworkVerifier(context: Context) {
+
+              private val lockPrefs = LockPreferences(context)
+
+              suspend fun chatWithCoach(
+                  userMessage: String,
+                  modeLabel: String
+              ): String = withContext(Dispatchers.IO) {
+                  val apiKey = lockPrefs.getGeminiApiKey()
+                  if (apiKey.isEmpty()) {
+                      return@withContext "يرجى إدخال مفتاح Gemini API في الشاشة الرئيسية أولاً."
+                  }
+
+                  try {
+                      val model = GenerativeModel(
+                          modelName = "gemini-2.5-flash",
+                          apiKey = apiKey,
+                          generationConfig = generationConfig {
+                              temperature = 0.4f
+                          }
+                      )
+
+                      val prompt = """
+                          أنت مساعد دراسي ذكي وحازم في تطبيق StudyGuard AI.
+                          الوضع الحالي للطالب: $modeLabel.
+                          القواعد:
+                          - أجب باللغة العربية الفصحى البسيطة والواضحة في 2 إلى 4 جمل قصيرة لأن ردك سيُقرأ بصوت مسموع.
+                          - لا تستخدم رموزاً مثل النجوم (*) أو الهاشتاغ (#) في النص.
+                          - إذا كان الطالب في وضع التمارين، ساعده في فهم التمرين أو اختبره بسؤال قصير.
+                          - إذا كان في وضع الحفظ أو الصلاة، شجعه باختصار ولا تطلب منه أي واجب.
+
+                          رسالة الطالب: $userMessage
+                      """.trimIndent()
+
+                      val response = model.generateContent(prompt)
+                      val reply = response.text?.replace("*", "")?.replace("#", "")?.trim()
+                      if (reply.isNullOrEmpty()) {
+                          "لم أستلم رداً واضحاً، حاول إرسال رسالتك مرة أخرى."
+                      } else {
+                          reply
+                      }
+                  } catch (e: Exception) {
+                      "حدث خطأ في الاتصال بالذكاء الاصطناعي: ${e.localizedMessage}"
+                  }
+              }
+
+              suspend fun verifyHomeworkImage(
+                  bitmap: Bitmap,
+                  subjectName: String = "عام"
+              ): VerificationResult = VerificationResult.Approved("تم التحقق نصياً.")
+          }
+          ''')
+
+          # 5. CameraHomeworkActivity.kt (Replaced with Text Chat + Voice TTS UI)
+          write_file("ui/homework/CameraHomeworkActivity.kt", '''
+          package com.studyguard.ai.ui.homework
+
+          import android.graphics.Color
+          import android.os.Bundle
+          import android.speech.tts.TextToSpeech
+          import android.view.Gravity
+          import android.view.View
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.lifecycle.lifecycleScope
+          import com.studyguard.ai.data.ai.HomeworkVerifier
+          import com.studyguard.ai.data.local.LockPreferences
+          import kotlinx.coroutines.launch
+          import java.util.Locale
+
+          class CameraHomeworkActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+
+              private lateinit var lockPrefs: LockPreferences
+              private lateinit var verifier: HomeworkVerifier
+              private lateinit var tvModeBanner: TextView
+              private lateinit var tvChatLog: TextView
+              private lateinit var scrollChat: ScrollView
+              private lateinit var etMessage: EditText
+              private var tts: TextToSpeech? = null
+              private var isTtsReady = false
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  lockPrefs = LockPreferences(this)
+                  verifier = HomeworkVerifier(this)
+                  tts = TextToSpeech(this, this)
+                  buildChatUi()
+              }
+
+              override fun onInit(status: Int) {
+                  if (status == TextToSpeech.SUCCESS) {
+                      val res = tts?.setLanguage(Locale("ar"))
+                      isTtsReady = res != TextToSpeech.LANG_MISSING_DATA &&
+                          res != TextToSpeech.LANG_NOT_SUPPORTED
+                      if (!isTtsReady) {
+                          tts?.setLanguage(Locale.getDefault())
+                          isTtsReady = true
+                      }
+                      speakText("مرحباً بك. اكتب لي ما تريد وسأرد عليك بالصوت.")
+                  }
+              }
+
+              private fun buildChatUi() {
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.parseColor("#0F172A"))
+                      setPadding(32, 36, 32, 32)
+                  }
+
+                  val tvTitle = TextView(this).apply {
+                      text = "💬 المساعد الدراسي الذكي (كتابة + صوت)"
+                      textSize = 19f
+                      setTextColor(Color.parseColor("#38BDF8"))
+                  }
+
+                  tvModeBanner = TextView(this).apply {
+                      text = lockPrefs.getCurrentModeLabel()
+                      textSize = 14f
+                      setTextColor(Color.parseColor("#22C55E"))
+                      setPadding(0, 12, 0, 16)
+                  }
+
+                  val quickRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                  }
+
+                  val btnMemorize = Button(this).apply {
+                      text = "📖 سوف أحفظ"
+                      textSize = 12f
+                      setOnClickListener { handleUserInput("سوف أحفظ وحدي") }
+                  }
+
+                  val btnPrayer = Button(this).apply {
+                      text = "🕌 وقت الصلاة"
+                      textSize = 12f
+                      setOnClickListener { handleUserInput("وقت صلاة الجمعة") }
+                  }
+
+                  val btnExercise = Button(this).apply {
+                      text = "📝 أفتح تمرين"
+                      textSize = 12f
+                      setOnClickListener { handleUserInput("سوف أفتح تمرين") }
+                  }
+
+                  quickRow.addView(btnMemorize)
+                  quickRow.addView(btnPrayer)
+                  quickRow.addView(btnExercise)
+
+                  scrollChat = ScrollView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          0,
+                          1f
+                      ).apply {
+                          setMargins(0, 20, 0, 20)
+                      }
+                      setBackgroundColor(Color.parseColor("#1E293B"))
+                      setPadding(24, 24, 24, 24)
+                  }
+
+                  tvChatLog = TextView(this).apply {
+                      text = "🤖 المساعد: السلام عليكم! اكتب لي (سوف أحفظ) لإيقاف عقوبات الواجبات، أو (وقت الصلاة) أثناء الصلاة، أو (سوف أفتح تمرين) لبدء المراجعة.\n\n"
+                      textSize = 15f
+                      setTextColor(Color.WHITE)
+                  }
+                  scrollChat.addView(tvChatLog)
+
+                  val inputRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+
+                  etMessage = EditText(this).apply {
+                      hint = "اكتب رسالتك هنا..."
+                      setHintTextColor(Color.parseColor("#64748B"))
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#1E293B"))
+                      setPadding(24, 24, 24, 24)
+                      layoutParams = LinearLayout.LayoutParams(
+                          0,
+                          LinearLayout.LayoutParams.WRAP_CONTENT,
+                          1f
+                      )
+                  }
+
+                  val btnSend = Button(this).apply {
+                      text = "إرسال"
+                      setOnClickListener {
+                          val msg = etMessage.text.toString().trim()
+                          if (msg.isNotEmpty()) {
+                              etMessage.setText("")
+                              handleUserInput(msg)
+                          }
+                      }
+                  }
+
+                  inputRow.addView(etMessage)
+                  inputRow.addView(btnSend)
+
+                  root.addView(tvTitle)
+                  root.addView(tvModeBanner)
+                  root.addView(quickRow)
+                  root.addView(scrollChat)
+                  root.addView(inputRow)
+                  setContentView(root)
+              }
+
+              private fun handleUserInput(message: String) {
+                  appendChat("👤 أنت: $message")
+
+                  val lower = message.trim()
+                  when {
+                      lower.contains("أحفظ") || lower.contains("احفظ") || lower.contains("حفظ") -> {
+                          lockPrefs.setMemorizationMode()
+                          lockPrefs.completeHomeworkSession()
+                          lockPrefs.clearLock()
+                          tvModeBanner.text = lockPrefs.getCurrentModeLabel()
+                          tvModeBanner.setTextColor(Color.parseColor("#22C55E"))
+                          val reply = "تم تفعيل وضع الحفظ الحر. لن أفرض عليك أي تمرين أو عقوبة تأخير، وتطبيق دليل التسوية مفتوح لك. بالتوفيق في حفظك!"
+                          appendChat("🤖 المساعد: $reply")
+                          speakText(reply)
+                      }
+
+                      lower.contains("صلاة") || lower.contains("صلاه") || lower.contains("أصلي") || lower.contains("اصلي") || lower.contains("الجمعة") || lower.contains("الجمعه") -> {
+                          lockPrefs.setPrayerMode()
+                          lockPrefs.completeHomeworkSession()
+                          lockPrefs.clearLock()
+                          tvModeBanner.text = lockPrefs.getCurrentModeLabel()
+                          tvModeBanner.setTextColor(Color.parseColor("#38BDF8"))
+                          val reply = "تقبل الله صلاتك. تم تفعيل وضع الصلاة، لن أزعجك أو أطلب منك أي تمرين ما دمت لا تستخدم الهاتف في أشياء مخالفة."
+                          appendChat("🤖 المساعد: $reply")
+                          speakText(reply)
+                      }
+
+                      lower.contains("تمرين") || lower.contains("واجب") || lower.contains("اختبار") -> {
+                          lockPrefs.setExerciseMode()
+                          tvModeBanner.text = lockPrefs.getCurrentModeLabel()
+                          tvModeBanner.setTextColor(Color.parseColor("#F59E0B"))
+                          val reply = "تم تفعيل وضع التمارين والانضباط الصارم. اكتب لي نص التمرين أو سؤالك وسأساعدك في حله خطوة بخطوة."
+                          appendChat("🤖 المساعد: $reply")
+                          speakText(reply)
+                      }
+
+                      else -> {
+                          appendChat("⏳ جاري التفكير...")
+                          lifecycleScope.launch {
+                              val aiReply = verifier.chatWithCoach(message, lockPrefs.getCurrentModeLabel())
+                              appendChat("🤖 المساعد: $aiReply")
+                              speakText(aiReply)
+                          }
+                      }
+                  }
+              }
+
+              private fun appendChat(line: String) {
+                  tvChatLog.append("$line\n\n")
+                  scrollChat.post { scrollChat.fullScroll(View.FOCUS_DOWN) }
+              }
+
+              private fun speakText(text: String) {
+                  if (isTtsReady) {
+                      tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "studyguard_tts")
+                  }
+              }
+
+              override fun onDestroy() {
+                  tts?.stop()
+                  tts?.shutdown()
+                  super.onDestroy()
+              }
+          }
+          ''')
+
+          # 6. StudyAccessibilityService.kt (Whitelist دليل التسوية + Prayer Shake Guard)
+          write_file("service/StudyAccessibilityService.kt", '''
+          package com.studyguard.ai.service
+
+          import android.accessibilityservice.AccessibilityService
+          import android.content.Context
+          import android.content.Intent
+          import android.hardware.Sensor
+          import android.hardware.SensorEvent
+          import android.hardware.SensorEventListener
+          import android.hardware.SensorManager
+          import android.media.AudioManager
+          import android.media.ToneGenerator
+          import android.os.CountDownTimer
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
+          import android.widget.Toast
+          import com.studyguard.ai.data.local.LockPreferences
+          import com.studyguard.ai.ui.lock.LockOverlayActivity
+          import com.studyguard.ai.utils.PenaltyManager
+          import com.studyguard.ai.utils.WhitelistManager
+          import kotlin.math.sqrt
+
+          class StudyAccessibilityService : AccessibilityService(), SensorEventListener {
+
+              private lateinit var lockPrefs: LockPreferences
+              private lateinit var penaltyManager: PenaltyManager
+              private var shortsTimer: CountDownTimer? = null
+              private var isShortsCountdownActive = false
+              private val mainHandler = Handler(Looper.getMainLooper())
+
+              private var sensorManager: SensorManager? = null
+              private var lastShakeTimeMs: Long = 0L
+              private var prayerShakeWarnings: Int = 0
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  lockPrefs = LockPreferences(this)
+                  penaltyManager = PenaltyManager(this)
+                  sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                  sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { accel ->
+                      sensorManager?.registerListener(this, accel, SensorManager.SENSOR_DELAY_NORMAL)
+                  }
+              }
+
+              override fun onSensorChanged(event: SensorEvent?) {
+                  if (event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
+                  val x = event.values[0]
+                  val y = event.values[1]
+                  val z = event.values[2]
+                  val gForce = sqrt((x * x + y * y + z * z).toDouble()) / SensorManager.GRAVITY_EARTH
+                  if (gForce > 2.6) {
+                      lastShakeTimeMs = System.currentTimeMillis()
+                  }
+              }
+
+              override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+                  if (event == null) return
+                  val packageName = event.packageName?.toString() ?: return
+
+                  // 1. استثناء تطبيق دليل التسوية والنظام
+                  val rootNode = rootInActiveWindow
+                  if (isDalilTaswiyaApp(packageName, event, rootNode)) {
+                      WhitelistManager.registerWhitelistedPackage(packageName)
+                      cancelShortsCountdown()
+                      return
+                  }
+
+                  if (WhitelistManager.isSystemWhitelisted(packageName)) {
+                      cancelShortsCountdown()
+                      return
+                  }
+
+                  // 2. إعادة فرض القفل إذا كان نشطاً مسبقاً
+                  if (lockPrefs.isCurrentlyLocked()) {
+                      launchLockScreen(
+                          reason = lockPrefs.getLockReason(),
+                          durationMillis = lockPrefs.getRemainingLockMillis()
+                      )
+                      return
+                  }
+
+                  // 3. حظر الألعاب والتطبيقات الترفيهية دائماً أثناء تفعيل وضع الدراسة
+                  if (lockPrefs.isStudyModeActive() && WhitelistManager.isBlockedApp(packageName)) {
+                      cancelShortsCountdown()
+                      performGlobalAction(GLOBAL_ACTION_HOME)
+                      launchLockScreen(
+                          reason = "تم حظر التطبيق المخالف ($packageName).",
+                          durationMillis = 10 * 60 * 1000L
+                      )
+                      return
+                  }
+
+                  // 4. وضع الصلاة / صلاة الجمعة: هدوء تام إلا عند هز الهاتف واستخدامه
+                  if (lockPrefs.isPrayerMode()) {
+                      cancelShortsCountdown()
+                      val recentlyShaken = (System.currentTimeMillis() - lastShakeTimeMs) < 15_000L
+                      if (recentlyShaken && !isLauncherPackage(packageName)) {
+                          prayerShakeWarnings++
+                          if (prayerShakeWarnings == 1) {
+                              playAlertBeep()
+                              mainHandler.post {
+                                  Toast.makeText(
+                                      this,
+                                      "⚠️ أنت في وضع الصلاة! اترك الهاتف أو أعد تفعيل وضع التمارين.",
+                                      Toast.LENGTH_LONG
+                                  ).show()
+                              }
+                          } else if (prayerShakeWarnings >= 2) {
+                              prayerShakeWarnings = 0
+                              lockPrefs.setExerciseMode()
+                              performGlobalAction(GLOBAL_ACTION_HOME)
+                              launchLockScreen(
+                                  reason = "تم رصد هز الهاتف واستخدامه أثناء وقت الصلاة. عقوبة 10 دقائق.",
+                                  durationMillis = 10 * 60 * 1000L
+                              )
+                          }
+                      }
+                      return
+                  } else {
+                      prayerShakeWarnings = 0
+                  }
+
+                  // 5. فحص مهلة الواجب فقط إذا لم يكن في وضع الحفظ الحر
+                  if (!lockPrefs.isPeacefulMode() &&
+                      lockPrefs.isHomeworkPending() &&
+                      lockPrefs.getHomeworkDeadlineMillis() > 0L &&
+                      System.currentTimeMillis() > lockPrefs.getHomeworkDeadlineMillis()
+                  ) {
+                      lockPrefs.completeHomeworkSession()
+                      launchLockScreen(
+                          reason = "انتهت مهلة إتمام التمرين. تم تفعيل قفل الساعة الواحدة.",
+                          durationMillis = 60 * 60 * 1000L
+                      )
+                      return
+                  }
+
+                  // 6. مراقبة YouTube Shorts
+                  if (packageName == WhitelistManager.YOUTUBE_PACKAGE) {
+                      if (rootNode != null && detectYouTubeShorts(rootNode)) {
+                          if (!isShortsCountdownActive) {
+                              startShortsThreeSecondCountdown()
+                          }
+                      } else {
+                          cancelShortsCountdown()
+                      }
+                  } else {
+                      cancelShortsCountdown()
+                  }
+              }
+
+              private fun isDalilTaswiyaApp(
+                  pkg: String,
+                  event: AccessibilityEvent,
+                  root: AccessibilityNodeInfo?
+              ): Boolean {
+                  if (WhitelistManager.isWhitelistedLabel(pkg)) return true
+                  for (text in event.text) {
+                      if (WhitelistManager.isWhitelistedLabel(text?.toString())) return true
+                  }
+                  return searchNodeForLabel(root, 0)
+              }
+
+              private fun searchNodeForLabel(node: AccessibilityNodeInfo?, depth: Int): Boolean {
+                  if (node == null || depth > 4) return false
+                  if (WhitelistManager.isWhitelistedLabel(node.text?.toString()) ||
+                      WhitelistManager.isWhitelistedLabel(node.contentDescription?.toString())
+                  ) {
+                      return true
+                  }
+                  for (i in 0 until node.childCount) {
+                      if (searchNodeForLabel(node.getChild(i), depth + 1)) return true
+                  }
+                  return false
+              }
+
+              private fun isLauncherPackage(pkg: String): Boolean {
+                  val lower = pkg.lowercase()
+                  return lower.contains("launcher") || lower.contains("home")
+              }
+
+              private fun detectYouTubeShorts(node: AccessibilityNodeInfo?): Boolean {
+                  if (node == null) return false
+                  val viewId = node.viewIdResourceName ?: ""
+                  val contentDesc = node.contentDescription?.toString() ?: ""
+                  val text = node.text?.toString() ?: ""
+
+                  val isShortsViewId = viewId.contains("reel_recycler", ignoreCase = true) ||
+                      viewId.contains("reel_player_page_container", ignoreCase = true) ||
+                      viewId.contains("shorts_player", ignoreCase = true) ||
+                      viewId.contains("reel_watch_fragment", ignoreCase = true)
+
+                  val isSelectedShortsTab = (text.equals("Shorts", ignoreCase = true) ||
+                      contentDesc.equals("Shorts", ignoreCase = true)) && node.isSelected
+
+                  if (isShortsViewId || isSelectedShortsTab) return true
+
+                  for (i in 0 until node.childCount) {
+                      if (detectYouTubeShorts(node.getChild(i))) return true
+                  }
+                  return false
+              }
+
+              private fun startShortsThreeSecondCountdown() {
+                  isShortsCountdownActive = true
+                  mainHandler.post {
+                      playAlertBeep()
+                      Toast.makeText(
+                          this,
+                          "⚠️ تم رصد YouTube Shorts! اخرج خلال 3 ثوانٍ وإلا سيُقفل الهاتف",
+                          Toast.LENGTH_SHORT
+                      ).show()
+
+                      shortsTimer?.cancel()
+                      shortsTimer = object : CountDownTimer(3000L, 1000L) {
+                          override fun onTick(millisUntilFinished: Long) {
+                              playAlertBeep()
+                          }
+
+                          override fun onFinish() {
+                              isShortsCountdownActive = false
+                              val stillInShorts = rootInActiveWindow?.let { detectYouTubeShorts(it) } ?: false
+                              if (stillInShorts) {
+                                  val penaltyMinutes = penaltyManager.recordShortsViolationAndGetMinutes()
+                                  val penaltyMillis = penaltyMinutes * 60 * 1000L
+                                  val reason = "دخول إلى YouTube Shorts. العقوبة الحالية: $penaltyMinutes دقيقة."
+                                  performGlobalAction(GLOBAL_ACTION_HOME)
+                                  launchLockScreen(reason, penaltyMillis)
+                              }
+                          }
+                      }.start()
+                  }
+              }
+
+              private fun cancelShortsCountdown() {
+                  if (isShortsCountdownActive) {
+                      isShortsCountdownActive = false
+                      mainHandler.post {
+                          shortsTimer?.cancel()
+                          shortsTimer = null
+                      }
+                  }
+              }
+
+              private fun playAlertBeep() {
+                  try {
+                      val toneGen = ToneGenerator(AudioManager.STREAM_ALARM, 90)
+                      toneGen.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 200)
+                  } catch (_: Exception) {
+                  }
+              }
+
+              private fun launchLockScreen(reason: String, durationMillis: Long) {
+                  lockPrefs.setLockState(reason, durationMillis)
+                  val intent = Intent(this, LockOverlayActivity::class.java).apply {
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                      putExtra(LockOverlayActivity.EXTRA_LOCK_REASON, reason)
+                      putExtra(LockOverlayActivity.EXTRA_LOCK_DURATION_MS, durationMillis)
+                  }
+                  startActivity(intent)
+              }
+
+              override fun onInterrupt() {
+                  cancelShortsCountdown()
+              }
+
+              override fun onDestroy() {
+                  sensorManager?.unregisterListener(this)
+                  super.onDestroy()
+              }
+          }
+          ''')
+
+          # 7. MainActivity.kt (Opens Chat & Voice Screen instead of Camera)
+          write_file("ui/main/MainActivity.kt", '''
+          package com.studyguard.ai.ui.main
+
+          import android.app.admin.DevicePolicyManager
+          import android.content.ComponentName
+          import android.content.Intent
+          import android.graphics.Color
+          import android.net.Uri
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.text.InputType
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.Switch
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.appcompat.app.AppCompatActivity
+          import com.studyguard.ai.data.local.LockPreferences
+          import com.studyguard.ai.service.StudyDeviceAdminReceiver
+          import com.studyguard.ai.ui.homework.CameraHomeworkActivity
+
+          class MainActivity : AppCompatActivity() {
+
+              private lateinit var lockPrefs: LockPreferences
+              private lateinit var tvApiStatus: TextView
+              private lateinit var tvActiveMode: TextView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  lockPrefs = LockPreferences(this)
+                  buildDashboardUi()
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  if (::tvActiveMode.isInitialized) {
+                      tvActiveMode.text = "الحالة الحالية: ${lockPrefs.getCurrentModeLabel()}"
+                  }
+              }
+
+              private fun buildDashboardUi() {
+                  val scroll = ScrollView(this).apply {
+                      setBackgroundColor(Color.parseColor("#0F172A"))
+                  }
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(40, 48, 40, 48)
+                  }
+
+                  val tvHeader = TextView(this).apply {
+                      text = "🛡️ StudyGuard AI"
+                      textSize = 26f
+                      setTextColor(Color.parseColor("#38BDF8"))
+                  }
+
+                  val tvSub = TextView(this).apply {
+                      text = "نظام الانضباط الدراسي الذكي (محادثة نصية + رد صوتي)"
+                      textSize = 14f
+                      setTextColor(Color.parseColor("#94A3B8"))
+                      setPadding(0, 8, 0, 16)
+                  }
+
+                  tvActiveMode = TextView(this).apply {
+                      text = "الحالة الحالية: ${lockPrefs.getCurrentModeLabel()}"
+                      textSize = 14f
+                      setTextColor(Color.parseColor("#22C55E"))
+                      setPadding(0, 0, 0, 24)
+                  }
+
+                  val settingsCard = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.parseColor("#1E293B"))
+                      setPadding(32, 32, 32, 32)
+                  }
+
+                  val tvSettingsTitle = TextView(this).apply {
+                      text = "⚙️ إعدادات الذكاء الاصطناعي (Gemini API Key)"
+                      textSize = 16f
+                      setTextColor(Color.WHITE)
+                  }
+
+                  tvApiStatus = TextView(this).apply {
+                      textSize = 13f
+                      setPadding(0, 8, 0, 16)
+                  }
+                  updateApiStatusLabel()
+
+                  val etApiKey = EditText(this).apply {
+                      hint = "الصق مفتاح Gemini API Key هنا..."
+                      setHintTextColor(Color.parseColor("#64748B"))
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#0F172A"))
+                      setPadding(24, 24, 24, 24)
+                      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                      setText(lockPrefs.getGeminiApiKey())
+                  }
+
+                  val btnSaveKey = Button(this).apply {
+                      text = "💾 حفظ المفتاح محلياً"
+                      setOnClickListener {
+                          val key = etApiKey.text.toString().trim()
+                          if (key.isEmpty()) {
+                              Toast.makeText(this@MainActivity, "الرجاء إدخال مفتاح صالح", Toast.LENGTH_SHORT).show()
+                          } else {
+                              lockPrefs.saveGeminiApiKey(key)
+                              updateApiStatusLabel()
+                              Toast.makeText(this@MainActivity, "تم حفظ مفتاح Gemini بنجاح!", Toast.LENGTH_SHORT).show()
+                          }
+                      }
+                  }
+
+                  settingsCard.addView(tvSettingsTitle)
+                  settingsCard.addView(tvApiStatus)
+                  settingsCard.addView(etApiKey)
+                  settingsCard.addView(btnSaveKey)
+
+                  val switchStudyMode = Switch(this).apply {
+                      text = "تفعيل وضع الدراسة (حظر الألعاب والشبكات)"
+                      isChecked = lockPrefs.isStudyModeActive()
+                      setTextColor(Color.WHITE)
+                      textSize = 16f
+                      setPadding(0, 32, 0, 24)
+                      setOnCheckedChangeListener { _, isChecked ->
+                          lockPrefs.setStudyModeActive(isChecked)
+                      }
+                  }
+
+                  val btnVerifyHomework = Button(this).apply {
+                      text = "💬 التحدث مع المساعد الذكي (كتابة + رد صوتي)"
+                      setOnClickListener {
+                          startActivity(Intent(this@MainActivity, CameraHomeworkActivity::class.java))
+                      }
+                  }
+
+                  val btnAccessibility = Button(this).apply {
+                      text = "1. تفعيل خدمة المراقبة (Accessibility)"
+                      setOnClickListener {
+                          startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                      }
+                  }
+
+                  val btnOverlay = Button(this).apply {
+                      text = "2. منح صلاحية الظهور فوق التطبيقات"
+                      setOnClickListener {
+                          val intent = Intent(
+                              Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:$packageName")
+                          )
+                          startActivity(intent)
+                      }
+                  }
+
+                  val btnDeviceAdmin = Button(this).apply {
+                      text = "3. تفعيل حماية مدير الجهاز (منع الحذف)"
+                      setOnClickListener {
+                          val adminComp = ComponentName(this@MainActivity, StudyDeviceAdminReceiver::class.java)
+                          val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                              putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComp)
+                              putExtra(
+                                  DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                  "يمنع حذف التطبيق أو إيقافه إجبارياً أثناء فترات القفل."
+                              )
+                          }
+                          startActivity(intent)
+                      }
+                  }
+
+                  val btnSchedule = Button(this).apply {
+                      text = "📅 الجدول الدراسي والاختبارات"
+                      setOnClickListener {
+                          startActivity(Intent(this@MainActivity, ScheduleActivity::class.java))
+                      }
+                  }
+
+                  root.addView(tvHeader)
+                  root.addView(tvSub)
+                  root.addView(tvActiveMode)
+                  root.addView(settingsCard)
+                  root.addView(switchStudyMode)
+                  root.addView(btnVerifyHomework)
+                  root.addView(btnAccessibility)
+                  root.addView(btnOverlay)
+                  root.addView(btnDeviceAdmin)
+                  root.addView(btnSchedule)
+
+                  scroll.addView(root)
+                  setContentView(scroll)
+              }
+
+              private fun updateApiStatusLabel() {
+                  if (lockPrefs.hasGeminiApiKey()) {
+                      tvApiStatus.text = "✅ المفتاح محفوظ وجاهز للمحادثة."
+                      tvApiStatus.setTextColor(Color.parseColor("#22C55E"))
+                  } else {
+                      tvApiStatus.text = "⚠️ لم يتم إدخال مفتاح Gemini API بعد."
+                      tvApiStatus.setTextColor(Color.parseColor("#EF4444"))
+                  }
+              }
+          }
+          ''')
+          EOF
 
       - name: Build Debug APK
-        run: gradle assembleDebug
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug
+          else
+            cd StudyGuardAI
+            chmod +x ./gradlew
+            ./gradlew assembleDebug
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: StudyGuardAI-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: StudyGuardAI-ChatVoice-APK
+          path: "**/build/outputs/apk/debug/*.apk"
