@@ -12,11 +12,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract project zip if needed
+      - name: Extract project zip and fix Gradle 8.7
         run: |
           if [ -f "StudyGuardAI.zip" ]; then
             unzip -q -o StudyGuardAI.zip
           fi
+          find . -name "gradle-wrapper.properties" -exec sed -i 's|distributions/gradle-.*-bin.zip|distributions/gradle-8.7-bin.zip|g' {} +
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
