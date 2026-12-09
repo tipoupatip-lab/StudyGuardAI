@@ -42,7 +42,7 @@ jobs:
               print("Updated:", full_path)
 
           # 1. LockPreferences.kt
-          write_file("data/local/LockPreferences.kt", '''
+          write_file("data/local/LockPreferences.kt", r'''
           package com.studyguard.ai.data.local
 
           import android.content.Context
@@ -171,7 +171,7 @@ jobs:
           ''')
 
           # 2. WhitelistManager.kt (includes دليل التسوية)
-          write_file("utils/WhitelistManager.kt", '''
+          write_file("utils/WhitelistManager.kt", r'''
           package com.studyguard.ai.utils
 
           object WhitelistManager {
@@ -227,7 +227,7 @@ jobs:
           ''')
 
           # 3. HomeworkAlarmReceiver.kt (silent during memorization & prayer)
-          write_file("service/HomeworkAlarmReceiver.kt", '''
+          write_file("service/HomeworkAlarmReceiver.kt", r'''
           package com.studyguard.ai.service
 
           import android.app.AlarmManager
@@ -322,7 +322,7 @@ jobs:
           ''')
 
           # 4. HomeworkVerifier.kt (Text Chat Coach with Gemini)
-          write_file("data/ai/HomeworkVerifier.kt", '''
+          write_file("data/ai/HomeworkVerifier.kt", r'''
           package com.studyguard.ai.data.ai
 
           import android.content.Context
@@ -393,7 +393,7 @@ jobs:
           ''')
 
           # 5. CameraHomeworkActivity.kt (Replaced with Text Chat + Voice TTS UI)
-          write_file("ui/homework/CameraHomeworkActivity.kt", '''
+          write_file("ui/homework/CameraHomeworkActivity.kt", r'''
           package com.studyguard.ai.ui.homework
 
           import android.graphics.Color
@@ -618,7 +618,7 @@ jobs:
           ''')
 
           # 6. StudyAccessibilityService.kt (Whitelist دليل التسوية + Prayer Shake Guard)
-          write_file("service/StudyAccessibilityService.kt", '''
+          write_file("service/StudyAccessibilityService.kt", r'''
           package com.studyguard.ai.service
 
           import android.accessibilityservice.AccessibilityService
@@ -895,7 +895,7 @@ jobs:
           ''')
 
           # 7. MainActivity.kt (Opens Chat & Voice Screen instead of Camera)
-          write_file("ui/main/MainActivity.kt", '''
+          write_file("ui/main/MainActivity.kt", r'''
           package com.studyguard.ai.ui.main
 
           import android.app.admin.DevicePolicyManager
